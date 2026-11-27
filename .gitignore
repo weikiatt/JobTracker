@@ -1,0 +1,29 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.log
+
+# Secrets - never commit
+.env
+.env.*
+!.env.example
+credentials.json
+data/user_settings.json
+token.json
+*.pem
+
+# Local data (personal profile, DB, calendar files)
+data/*.db*
+data/chroma/
+data/calendar_events/*.ics
+!data/.gitkeep
+
+# Misc
+.agents/
+.venv/
+venv/
+.vscode/
+.idea/
+docs/
+scratch/
