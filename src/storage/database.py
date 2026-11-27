@@ -402,22 +402,6 @@ class Database:
             cursor.execute(f"SELECT * FROM timeline_events WHERE job_id = ? ORDER BY event_time {order}", (job_id,))
             return [self._row_to_event(r) for r in cursor.fetchall()]
 
-    def get_all_events(self, start_time: Optional[datetime] = None, end_time: Optional[datetime] = None) -> List[TimelineEvent]:
-        query = "SELECT * FROM timeline_events WHERE 1=1"
-        params: List[Any] = []
-        if start_time:
-            query += " AND event_time >= ?"
-            params.append(start_time.isoformat())
-        if end_time:
-            query += " AND event_time <= ?"
-            params.append(end_time.isoformat())
-        query += " ORDER BY event_time DESC"
-
-        with self.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(query, params)
-            return [self._row_to_event(r) for r in cursor.fetchall()]
-
     def get_upcoming_action_events(self) -> List[TimelineEvent]:
         """Return timeline events that have an action_deadline set."""
         with self.get_connection() as conn:

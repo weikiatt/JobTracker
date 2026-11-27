@@ -91,12 +91,12 @@ class JobAgent:
         provider, _ = Config.get_provider_and_key()
         if provider == "none":
             return (
-                "**No API key is configured.** Add a Gemini or Anthropic key under AI Settings "
+                "**No API key is configured.** Add a Gemini or Anthropic key under Settings "
                 "(or in `.env`) to use the assistant."
             )
         return (
             f"**No working {provider.title()} API key is configured**: {self._init_error or 'the client could not start'}. "
-            "Add a valid key under AI Settings (or in `.env`)."
+            "Add a valid key under Settings (or in `.env`)."
         )
 
     @staticmethod
@@ -104,7 +104,7 @@ class JobAgent:
         """Shown when a call to the AI provider fails. There is no fallback to another engine."""
         return (
             f"**The {provider.title()} request failed, so I can't answer right now.** "
-            "Check that a valid API key is configured under AI Settings (or in `.env`).\n\n"
+            "Check that a valid API key is configured under Settings (or in `.env`).\n\n"
             f"Details: `{type(exc).__name__}: {str(exc)[:300]}`"
         )
 
