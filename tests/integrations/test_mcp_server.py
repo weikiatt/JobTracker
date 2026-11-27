@@ -5,7 +5,7 @@ from src.integrations.mcp_server import create_job_mcp_server
 
 
 @pytest.fixture
-def mcp_server(tmp_path):
+def mcp_server(tmp_path, fake_embeddings):
     # Use a throwaway database so tests never write to the real job tracker
     return create_job_mcp_server(db=Database(db_path=tmp_path / "test_tracker.db"))
 

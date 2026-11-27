@@ -6,7 +6,7 @@ from src.rag.temporal_rag import TemporalRAGEngine
 
 
 @pytest.fixture
-def rag_with_data(tmp_path):
+def rag_with_data(tmp_path, fake_embeddings):
     db_file = tmp_path / "rag_test.db"
     db = Database(db_path=db_file)
     rag = TemporalRAGEngine(db=db)

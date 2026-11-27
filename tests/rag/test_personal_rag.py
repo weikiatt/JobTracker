@@ -6,7 +6,7 @@ from src.agent.agent import JobAgent
 
 
 @pytest.fixture
-def personal_rag_fixture(tmp_path):
+def personal_rag_fixture(tmp_path, fake_embeddings):
     db_file = tmp_path / "test_personal.db"
     db = Database(db_path=db_file)
     rag = PersonalRAGEngine(db=db)
