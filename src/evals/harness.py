@@ -1,10 +1,14 @@
 """Core evaluation runner for Retrieval, Agent Routing, and E2E Groundedness."""
 
+import hashlib
 import math
+import re
 import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+import numpy as np
 
 from src.agent.langgraph_agent import LangGraphJobAgent
 from src.config import Config
@@ -14,7 +18,20 @@ from src.evals.fixtures import (
     ROUTING_CASES,
     seed_eval_workspace,
 )
+from src.rag import personal_rag as prag
+from src.rag import temporal_rag as trag
 from src.storage.database import Database
+
+
+def _offline_vec(text: str, dim: int = 512) -> List[float]:
+    """Deterministic unit vector for offline retrieval evals when no Gemini key is set."""
+    vec = np.zeros(dim, dtype=np.float32)
+    vec[0] = 3.2
+    for tok in set(re.findall(r"[a-z0-9]+", (text or "").lower())):
+        for key in (tok, tok[:5]) if len(tok) > 5 else (tok,):
+            idx = 1 + (int(hashlib.md5(key.encode()).hexdigest(), 16) % (dim - 1))
+            vec[idx] += 1.0
+    return (vec / float(np.linalg.norm(vec))).tolist()
 
 
 def _percentile(values: List[float], p: float) -> float:
@@ -37,66 +54,86 @@ def _match_rank(texts: List[str], expected_substrings: List[str]) -> Optional[in
 
 def run_retrieval_eval(tmp_dir: Optional[Path] = None, k: int = 5) -> Dict[str, Any]:
     """Run deterministic offline-capable retrieval evaluations on an isolated fixture."""
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as auto_dir:
-        work_dir = tmp_dir or Path(auto_dir)
-        _, temporal_rag, personal_rag, _ = seed_eval_workspace(work_dir)
-
-        case_results: List[Dict[str, Any]] = []
-        hits = 0
-        mrr_sum = 0.0
-        latencies: List[float] = []
-
-        for case in RETRIEVAL_CASES:
-            t0 = time.perf_counter()
-            if case["engine"] == "temporal":
-                chunks = temporal_rag.retrieve(query=case["query"], top_k=k)
-                texts = [c.text for c in chunks]
-            else:
-                entries = personal_rag.retrieve(query=case["query"], top_k=k)
-                texts = [f"{e.title} {e.content}" for e, _ in entries]
-            elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
-            latencies.append(elapsed_ms)
-
-            joined = "\n".join(texts).lower()
-            missing = [s for s in case["expected_substrings"] if s.lower() not in joined]
-            rank = _match_rank(texts, case["expected_substrings"])
-
-            rank_first_ok = True
-            if case.get("must_rank_first"):
-                rank_first_ok = bool(texts and case["must_rank_first"].lower() in texts[0].lower())
-
-            passed = (not missing) and rank_first_ok
-            if rank is not None:
-                hits += 1
-                mrr_sum += 1.0 / rank
-
-            reason = "ok" if passed else (
-                f"missing={missing}" if missing else f"top1 did not contain '{case.get('must_rank_first')}'"
-            )
-            case_results.append({
-                "id": case["id"],
-                "suite": "retrieval",
-                "passed": passed,
-                "latency_ms": elapsed_ms,
-                "rank": rank,
-                "reason": reason,
-            })
-
-        total = len(case_results)
-        passed_count = sum(1 for c in case_results if c["passed"])
-        return {
-            "suite": "retrieval",
-            "pass_rate": round(passed_count / total, 4) if total else 0.0,
-            "metrics": {
-                "total_cases": total,
-                "passed_cases": passed_count,
-                "hit_at_k": round(hits / total, 4) if total else 0.0,
-                "mrr": round(mrr_sum / total, 4) if total else 0.0,
-                "p50_ms": _percentile(latencies, 50),
-                "p95_ms": _percentile(latencies, 95),
-            },
-            "cases": case_results,
+    saved = {}
+    if not Config.is_gemini_key_valid():
+        saved = {
+            "t_texts": trag.embed_texts, "t_query": trag.embed_query,
+            "p_texts": prag.embed_texts, "p_query": prag.embed_query,
         }
+        offline_texts = lambda texts, client, model=None: [_offline_vec(t) for t in texts]
+        offline_query = lambda text, client, model=None: np.array(_offline_vec(text), dtype=np.float32)
+        trag.embed_texts = offline_texts
+        trag.embed_query = offline_query
+        prag.embed_texts = offline_texts
+        prag.embed_query = offline_query
+
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as auto_dir:
+            work_dir = tmp_dir or Path(auto_dir)
+            _, temporal_rag, personal_rag, _ = seed_eval_workspace(work_dir)
+
+            case_results: List[Dict[str, Any]] = []
+            hits = 0
+            mrr_sum = 0.0
+            latencies: List[float] = []
+
+            for case in RETRIEVAL_CASES:
+                t0 = time.perf_counter()
+                if case["engine"] == "temporal":
+                    chunks = temporal_rag.retrieve(query=case["query"], top_k=k)
+                    texts = [c.text for c in chunks]
+                else:
+                    entries = personal_rag.retrieve(query=case["query"], top_k=k)
+                    texts = [f"{e.title} {e.content}" for e, _ in entries]
+                elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+                latencies.append(elapsed_ms)
+
+                joined = "\n".join(texts).lower()
+                missing = [s for s in case["expected_substrings"] if s.lower() not in joined]
+                rank = _match_rank(texts, case["expected_substrings"])
+
+                rank_first_ok = True
+                if case.get("must_rank_first"):
+                    rank_first_ok = bool(texts and case["must_rank_first"].lower() in texts[0].lower())
+
+                passed = (not missing) and rank_first_ok
+                if rank is not None:
+                    hits += 1
+                    mrr_sum += 1.0 / rank
+
+                reason = "ok" if passed else (
+                    f"missing={missing}" if missing else f"top1 did not contain '{case.get('must_rank_first')}'"
+                )
+                case_results.append({
+                    "id": case["id"],
+                    "suite": "retrieval",
+                    "passed": passed,
+                    "latency_ms": elapsed_ms,
+                    "rank": rank,
+                    "reason": reason,
+                })
+
+            total = len(case_results)
+            passed_count = sum(1 for c in case_results if c["passed"])
+            return {
+                "suite": "retrieval",
+                "pass_rate": round(passed_count / total, 4) if total else 0.0,
+                "metrics": {
+                    "total_cases": total,
+                    "passed_cases": passed_count,
+                    "hit_at_k": round(hits / total, 4) if total else 0.0,
+                    "mrr": round(mrr_sum / total, 4) if total else 0.0,
+                    "p50_ms": _percentile(latencies, 50),
+                    "p95_ms": _percentile(latencies, 95),
+                },
+                "cases": case_results,
+            }
+    finally:
+        if saved:
+            trag.embed_texts = saved["t_texts"]
+            trag.embed_query = saved["t_query"]
+            prag.embed_texts = saved["p_texts"]
+            prag.embed_query = saved["p_query"]
 
 
 def run_routing_eval(agent: Optional[LangGraphJobAgent] = None) -> Dict[str, Any]:
